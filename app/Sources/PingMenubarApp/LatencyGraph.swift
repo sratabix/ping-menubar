@@ -76,7 +76,7 @@ struct LatencyGraph: View {
 
         for run in LatencyGraph.runs(of: samples.values) {
             let points = run.map { sample in
-                CGPoint(x: position(sample.at), y: size.height - height(sample.rtt ?? 0))
+                CGPoint(x: position(sample.at), y: size.height - height(sample.value ?? 0))
             }
             guard let first = points.first, let last = points.last else { continue }
 

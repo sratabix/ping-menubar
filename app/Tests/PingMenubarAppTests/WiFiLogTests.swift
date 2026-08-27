@@ -39,14 +39,8 @@ final class WiFiLogChangeTests: TestCase {
         expectEqual(WiFiLog.changes(from: snapshot(), to: snapshot()), [])
     }
 
-    func testDriftingSignalWithinABandIsNotLogged() {
-        expectEqual(WiFiLog.changes(from: snapshot(rssi: -58), to: snapshot(rssi: -62)), [])
-    }
-
-    func testCrossingASignalBandShowsBothSides() {
-        expectEqual(
-            WiFiLog.changes(from: snapshot(rssi: -50), to: snapshot(rssi: -70)),
-            ["signal excellent → fair"])
+    func testSignalIsNeverLogged() {
+        expectEqual(WiFiLog.changes(from: snapshot(rssi: -50), to: snapshot(rssi: -90)), [])
     }
 
     func testTurningTheRadioOffShowsBothSides() {
@@ -118,8 +112,7 @@ final class WiFiLogChangeTests: TestCase {
     func testSeveralChangesAtOnceAreAllLogged() {
         let moved = snapshot(rssi: -80, channel: 6, band: "2.4 GHz", width: "20 MHz", ipv4: "203.0.113.5")
         let changes = WiFiLog.changes(from: snapshot(), to: moved)
-        expectEqual(changes.count, 5)
-        expectTrue(changes.contains("signal good → weak"))
+        expectEqual(changes.count, 4)
         expectTrue(changes.contains("channel 53 → 6"))
         expectTrue(changes.contains("IP 198.51.100.10 → 203.0.113.5"))
     }

@@ -18,7 +18,6 @@ enum WiFiLog {
         guard current.powered else { return [] }
 
         return [
-            change("signal", previous.qualityLabel, current.qualityLabel),
             change("channel", previous.channel.map(String.init), current.channel.map(String.init)),
             change("band", previous.band, current.band),
             change("width", previous.width, current.width),

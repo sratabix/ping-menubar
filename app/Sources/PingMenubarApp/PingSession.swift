@@ -21,33 +21,46 @@ final class PingSession: @unchecked Sendable {
     var resolve: (String) -> Result<Endpoint, ProbeFailure> = Resolver.resolve
     var icmp: (Endpoint, UInt16, TimeInterval) -> Result<TimeInterval, ProbeFailure> = ICMPProbe.ping
     var tcp: (Endpoint, UInt16, TimeInterval) -> Result<TimeInterval, ProbeFailure> = TCPProbe.connect
+    var spawn: (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.global(qos: .utility).async(execute: $0) }
 
     private(set) var mode: ProbeMode = .icmp
     private var sequence: UInt16 = 0
     private var icmpFailures = 0
     private var cyclesSinceICMPRetry = 0
     private var cached: (host: String, endpoint: Endpoint)?
+    private var lookup: Lookup?
+    private var dnsFailing = false
 
     func reset() {
         mode = .icmp
         icmpFailures = 0
         cyclesSinceICMPRetry = 0
         cached = nil
+        lookup = nil
+        dnsFailing = false
     }
 
     func run(_ config: Config) -> ProbeOutcome {
-        var dnsFailing = false
+        let known = cached.flatMap { $0.host == config.host ? $0.endpoint : nil }
         var endpoint: Endpoint
-        switch resolve(config.host) {
-        case .success(let resolved):
+        switch resolve(config.host, within: known == nil ? config.timeout : 0) {
+        case .some(.success(let resolved)):
+            dnsFailing = false
             endpoint = resolved
             cached = (config.host, resolved)
-        case .failure(let failure):
+        case .some(.failure(let failure)):
             dnsFailing = true
-            guard let cached, cached.host == config.host else {
+            guard let known else {
                 return ProbeOutcome(rtt: nil, mode: mode, dnsFailing: true, address: nil, detail: describe(failure))
             }
-            endpoint = cached.endpoint
+            endpoint = known
+        case .none:
+            guard let known else {
+                dnsFailing = true
+                return ProbeOutcome(
+                    rtt: nil, mode: mode, dnsFailing: true, address: nil, detail: describe(.dns("lookup timed out")))
+            }
+            endpoint = known
         }
 
         sequence &+= 1
@@ -98,6 +111,15 @@ final class PingSession: @unchecked Sendable {
         }
     }
 
+    private func resolve(_ host: String, within timeout: TimeInterval) -> Result<Endpoint, ProbeFailure>? {
+        let current =
+            lookup.flatMap { $0.host == host ? $0 : nil } ?? Lookup(host: host, resolve: resolve, spawn: spawn)
+        lookup = current
+        guard let result = current.wait(timeout) else { return nil }
+        lookup = nil
+        return result
+    }
+
     private func isFatal(_ failure: ProbeFailure) -> Bool {
         switch failure {
         case .socket, .unreachable: return true
@@ -113,4 +135,34 @@ final class PingSession: @unchecked Sendable {
         case .timeout: return "timed out"
         }
     }
+}
+
+private final class Lookup: @unchecked Sendable {
+    let host: String
+    private let group = DispatchGroup()
+    private var result: Result<Endpoint, ProbeFailure>?
+
+    init(
+        host: String,
+        resolve: @escaping (String) -> Result<Endpoint, ProbeFailure>,
+        spawn: (@escaping @Sendable () -> Void) -> Void
+    ) {
+        self.host = host
+        group.enter()
+        let work = UncheckedSendable(resolve)
+        spawn { [self] in
+            result = work.value(host)
+            group.leave()
+        }
+    }
+
+    func wait(_ timeout: TimeInterval) -> Result<Endpoint, ProbeFailure>? {
+        guard group.wait(timeout: .now() + max(timeout, 0)) == .success else { return nil }
+        return result
+    }
+}
+
+private struct UncheckedSendable<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
 }

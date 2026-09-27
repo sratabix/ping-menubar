@@ -32,6 +32,7 @@ final class PingSessionTests: TestCase {
         session.resolve = resolve
         session.icmp = icmp
         session.tcp = tcp
+        session.spawn = { $0() }
         return session
     }
 
